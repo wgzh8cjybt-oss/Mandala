@@ -285,7 +285,11 @@ const An = (() => {
   return { render, bind };
 })();
 
-function renderAnalytics() { An.bind(); An.render(); }
+function renderAnalytics() {
+  An.bind();
+  if (Prem.locked()) { setScrollHTML('#anScroll', Prem.lockHtml()); return; }   // сервер включил платную аналитику, подписки нет
+  An.render();
+}
 
 Object.assign(ACT, {
   'an-range'(el) { const v = +el.dataset.v; if (![7, 30, 90, 365].includes(v)) return; AN.range = v; Snd.play('click'); Hap.select(); renderAnalytics(); },

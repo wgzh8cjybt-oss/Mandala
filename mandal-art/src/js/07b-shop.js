@@ -189,13 +189,13 @@ const Shop = (() => {
     o = o || {};
     if (st.busy) { toast('Предыдущий платёж ещё обрабатывается', 'err'); return { ok: false, reason: 'busy' }; }
     const s = status(); if (!s.ok) { toast(s.text, 'err'); return { ok: false, reason: s.code }; }
-    const p = product(productId); if (!p) { toast('Этот товар не найден в каталоге магазина', 'err'); return { ok: false, reason: 'no_product' }; }
+    const p = o.product || product(productId); if (!p) { toast('Этот товар не найден в каталоге магазина', 'err'); return { ok: false, reason: 'no_product' }; }   // o.product: товар вне общего каталога (подписка Premium)
     if (p.can_buy === false) { toast(reasonText(p.reason), 'err'); return { ok: false, reason: p.reason || 'unavailable' }; }
     st.busy = true;
     try {
       if (!await ensureTerms()) return { ok: false, reason: 'terms' };
       const title = o.title || p.title;
-      if (!await Modal.confirm({ title: 'Оплатить через Telegram Stars?', msg: '«' + title + '»\nЦена: ' + p.price_stars + ' Stars.\nОплата и подтверждение — в окне Telegram. Право выдаёт сервер после подтверждённого платежа.', ok: 'К оплате' })) return { ok: false, reason: 'cancel' };
+      if (!await Modal.confirm({ title: o.confirmTitle || 'Оплатить через Telegram Stars?', msg: o.confirmMsg || ('«' + title + '»\nЦена: ' + p.price_stars + ' Stars.\nОплата и подтверждение — в окне Telegram. Право выдаёт сервер после подтверждённого платежа.'), ok: 'К оплате' })) return { ok: false, reason: 'cancel' };
       let order;
       try { order = (await call('POST', '/api/orders', { product_id: productId })).order; }
       catch (e) { toast(e.message, 'err'); refresh(true); return { ok: false, reason: e.code || 'error' }; }
@@ -243,6 +243,8 @@ const Shop = (() => {
     get categories() { return st.categories || []; },
     get rights() { return st.rights; },
     get me() { return st.me; },
+    get shopInfo() { return st.shop; },
+    get ts() { return st.ts; },
     get base() { return st.base; },
     snapshot() { return { base: st.base, probed: st.probed, online: st.online, authed: st.authed, products: (st.catalog || []).length, items: ((st.rights && st.rights.items) || []).length }; }
   };

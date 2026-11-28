@@ -1,11 +1,11 @@
-# Состояние работы (кратко) — на 2026-11-29 (сборка №5 отдана; сервер Premium готов, дальше клиент Premium, docs, админка)
+# Состояние работы (кратко) — на 2026-11-29 (сборка №6 отдана: Premium сервер + клиент; дальше docs, админка-SPA, права, персонажи)
 
 Полная история — STATE.md в исходниках (zip). Это краткая версия для начала нового чата. Продолжать ИЗ ФАЙЛОВ, не начинать заново (пользователь бережёт лимиты и просил «продолжай с того, что закончил»).
 
 ## Где что лежит (в zip с исходниками)
 - Клиент: `mandal-art/` — `python3 build.py` → `dist/mandal-art.html` (один файл). `src/js/*.js` склеиваются по алфавиту в одну область видимости (новые модули должны идти ДО `08-main.js`), `src/styles1..11.css` (натуральная сортировка), `src/body.html`, `src/icons.py`, `assets/` (картинки, `figures.json`), `tools/` (вырезка, упаковка, `build_three.sh`, `atelier/depth.py`, `gen_showcase.cjs`), `tests/*.cjs`.
-- Сервер: `mandala-shop/` — Node ≥22.13, без npm-зависимостей, `npm test` (176 тестов зелёные).
-- Тесты клиента запускать ПО ОЧЕРЕДИ (общий порт 8765), на текущем `dist/`: smoke, functional 18, migration 22, telegram 26, themes 14, motion, scene 38, figures 47, notes 44, reminders 53, icons, looks 36, three 33, hull 28, analytics, shop 38, stats 20 (сервер: npm test 157). `tests/lib.cjs` понимает `DIST_DIR` (снимок сборки), но тест figures строит `--public` в `dist/`, поэтому его гонять на настоящем `dist/`.
+- Сервер: `mandala-shop/` — Node ≥22.13, без npm-зависимостей, `npm test` (202 теста зелёные).
+- Тесты клиента запускать ПО ОЧЕРЕДИ (общий порт 8765), на текущем `dist/`: smoke, functional 18, migration 22, telegram 26, themes 14, motion, scene 38, figures 47, notes 44, reminders 53, premium 36, icons, looks 36, three 33, hull 28, analytics, shop 38, stats 20 (сервер: npm test 202). `tests/lib.cjs` понимает `DIST_DIR` (снимок сборки), но тест figures строит `--public` в `dist/`, поэтому его гонять на настоящем `dist/`.
 
 ## Сделано в сборке №3 (2026-11-22)
 - Сроки задач: у клетки `due:'ГГГГ-ММ-ДД'` и `dn` (когда выполнена); окно календаря `DatePicker` (`05b-calendar.js`, год/месяц/день, быстрые «Сегодня/Завтра/+ неделя/+ месяц»); значки срока на сетке, полоска «Просрочено / Сегодня / Скоро» над сеткой.
@@ -23,16 +23,17 @@
 - Тесты клиента: `tests/reminders.cjs` (53 проверки, сервер имитирован). Регресс зелёный: smoke, functional 18, shop 38, telegram 26, migration 22, stats 20, analytics, notes 44, looks 36, scene 38, themes, motion.
 - GitHub: репозиторий wgzh8cjybt-oss/Mandala (ветка main): `mandal-art/` (клиент без картинок вселенных) и `mandala-shop/` (сервер). Запушено три коммита (клиент №4, сервер+напоминания, клиент №5); доступ после переподключения 29.11 работает. Чужие картинки (rights: pending), секреты и данные в репозиторий НЕ кладём.
 
-## Сделано 2026-11-29 — сервер Premium (ТЗ №3)
+## Сделано 2026-11-29 — Premium (ТЗ №3): сервер и клиент (сборка №6)
+- Клиент: `src/js/07f-premium.js` (`Prem`), карточка в штабе, окно управления, экран-замок аналитики (только когда сервер сообщил `analytics_access='premium'`; при `free` Premium не продаётся), `Shop.buy(..., {product, confirmMsg})`; тест `tests/premium.cjs` (36). Чтобы включить платную аналитику, владелец ставит `ANALYTICS_ACCESS=premium`.
+- Сервер:
 - `mandala-shop/src/premium.js`, схема БД 3, `docs/PREMIUM.md`, `test/premium.test.js` (26); всего 202 теста зелёные. `premium_30`: 150 Stars, 2592000 с, только XTR; доступ только после successful_payment; продление = тот же invoice_payload + новый charge_id; отключение/возобновление через editUserStarSubscription (пробуем первый и последний charge_id; отключённую в Telegram подписку бот не возобновит); возврат последнего платежа закрывает доступ сразу и отключает продление; Premium нельзя выдать вручную. API: `/api/premium`, `/cancel`, `/resume`, `/api/analytics/access`, `rights.premium`; админка `/api/admin/premium*`; бот `/premium`; `ANALYTICS_ACCESS=free|premium` (по умолчанию free).
 - Не проверено вживую (Telegram имитирован): какой charge_id принимает editUserStarSubscription, возобновление, первое реальное продление. Чек-лист в docs/PREMIUM.md.
 
 ## Что осталось (по порядку)
-1. Клиент Premium: карточка в штабе, окно управления (статус, дата, цена, отключить/возобновить, честная подсказка про отключение в Telegram), экран-замок аналитики при `shop.analytics_access==='premium'` (предпросмотр графиков, цена, «Подключить Premium»), покупка через `POST /api/orders` с `product_id:'premium_30'`; тесты; сборка №6.
-2. `docs/` (OWNER-GUIDE, API, STARS-WITHDRAWAL, DB), админка-SPA (`public/admin`), права на фоны/анимированные фоны/эффекты/функции.
-3. Сервер оплаты должен поднять владелец (Node ≥22.13, постоянный диск, HTTPS, BOT_TOKEN, webhook): Render / Railway / Fly.io / VPS — ждём выбор и токен.
-4. Новые персонажи — по 3 картинки (спереди, профиль, сзади, один масштаб, ровный фон, сказать куда смотрит профиль); сцена Скруджа, серво-череп с физикой, голо-металл, Glass v2, ТЗ №6.
-5. GitHub: после каждого этапа коммитить и пушить (клон /home/claude/mandala, `git push origin main`; в сообщении коммита строки Co-Authored-By и Claude-Session). Если пуш даёт 403 — пользователю переподключить GitHub (claude.ai/customize/connectors); крайний случай — zip.
+1. `docs/` (OWNER-GUIDE, API, STARS-WITHDRAWAL с проверенными источниками, DB), админка-SPA (`public/admin`; раздел Premium поверх готовых `/api/admin/premium*`), права на фоны/анимированные фоны/эффекты/функции.
+2. Сервер оплаты должен поднять владелец (Node ≥22.13, постоянный диск, HTTPS, BOT_TOKEN, webhook): Render / Railway / Fly.io / VPS — ждём выбор и токен.
+3. Новые персонажи — по 3 картинки (спереди, профиль, сзади, один масштаб, ровный фон, сказать куда смотрит профиль); сцена Скруджа, серво-череп с физикой, голо-металл, Glass v2, ТЗ №6.
+4. GitHub: после каждого этапа коммитить и пушить (клон /home/claude/mandala, `git push origin main`; в сообщении коммита строки Co-Authored-By и Claude-Session). Если пуш даёт 403 — пользователю переподключить GitHub (claude.ai/customize/connectors); крайний случай — zip.
 
 ## Ловушки
 - У `body.fam-wh` есть более специфичные селекторы (`.btn.sm`, `.modal.panel`) — в styles8 перекрывать равной специфичностью.

@@ -24,7 +24,7 @@
     Rem.boot();
     // один раз после обновления показываем, где появились фигурки (новому профилю — не мешаем приветствием)
     if (!S.meta.figIntro) { if (r.how === 'new') { S.meta.figIntro = true; save(); } else setTimeout(() => { if (!Modal.stack.length && !S.meta.figIntro) { S.meta.figIntro = true; save(); showFigIntro(); } }, 1800); }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { Tg.flush(); Rem.onHide(); } else { Stats.visit(); scheduleRender(); Rem.onShow(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { Tg.flush(); Rem.onHide(); } else { Stats.visit(); scheduleRender(); Rem.onShow(); Prem.onShow(); } });
     window.addEventListener('resize', () => { if (UI.tab === 'mandala') scheduleRender(); });
   } catch (err) {
     console.error('Mandal-Art boot error', err);

@@ -24,7 +24,7 @@ const DAY = 86400e3;
 /** Товар Premium: добавляется при запуске, если его нет (владелец потом меняет цену в админке). */
 export const PREMIUM_SEED = {
   id: PREMIUM_PRODUCT, category: 'premium', kind: 'premium', title: 'Mandala Premium',
-  description: 'Расширенная аналитика: прогноз, Success Score, календарь активности и рекомендации. 30 дней, автопродление; отключить можно в любой момент, доступ сохранится до конца оплаченного периода.',
+  description: 'Расширенная аналитика: прогноз достижения целей, соблюдение сроков, календарь активности, выводы и советы. 30 дней, автопродление; отключить можно в любой момент, доступ сохранится до конца оплаченного периода.',
   price_stars: 150, grant: { feature: PREMIUM_FEATURE, period_s: PERIOD_S }, max_per_user: 0, sort: 1
 };
 export function ensurePremiumProduct(ctx) {

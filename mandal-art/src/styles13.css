@@ -24,3 +24,19 @@
 .rem-goal span{font-size:11px;color:var(--muted)}
 .rem-goal b{font-size:14px;line-height:1.35;color:var(--text);overflow-wrap:anywhere}
 body.fam-wh .rem-goal{border-radius:3px}
+
+/* ======================================================================
+   PREMIUM: карточка, окно и экран-замок аналитики
+   ====================================================================== */
+.prem-lock{display:flex;flex-direction:column;gap:12px;align-items:stretch;padding:18px 16px;text-align:left}
+.prem-lock h3{margin:0;font-size:18px}
+.prem-lock>.btn{align-self:stretch}
+.prem-ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--accent-2);background:var(--panel-in);border:1px solid var(--border-soft)}
+.prem-ic svg{width:22px;height:22px}
+.prem-prev{position:relative;border-radius:12px;border:1px solid var(--border-soft);background:var(--panel-in);color:var(--accent-2);overflow:hidden;padding:8px 8px 26px}
+.prem-sample{display:block;width:100%;height:84px;opacity:.55}
+.prem-tag{position:absolute;left:10px;bottom:7px;font-size:10.5px;letter-spacing:.02em;color:var(--muted)}
+body.fam-wh .prem-prev,body.fam-wh .prem-ic{border-radius:3px}
+.prem-btns{flex-direction:column}
+.prem-btns .btn{width:100%;white-space:normal}
+
