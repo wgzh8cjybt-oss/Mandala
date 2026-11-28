@@ -10,7 +10,7 @@
     Tg.init();
     FX.init();
     wireHooks();
-    Hooks.saved = (function (orig) { return function (ok) { orig(ok); if (ok) Tg.scheduleSync(); }; })(Hooks.saved);
+    Hooks.saved = (function (orig) { return function (ok) { orig(ok); if (ok) { Tg.scheduleSync(); Rem.onSaved(); } }; })(Hooks.saved);
     buildGrid(); bindGrid(); bindActions();
     applyTheme(S.activeTheme);
     FX.apply();
@@ -21,9 +21,10 @@
     else if (!S.meta.welcome) showWelcome(r.how);
     setTimeout(() => Tg.startupSync(), 700);
     setTimeout(() => Shop.init(), 400);
+    Rem.boot();
     // один раз после обновления показываем, где появились фигурки (новому профилю — не мешаем приветствием)
     if (!S.meta.figIntro) { if (r.how === 'new') { S.meta.figIntro = true; save(); } else setTimeout(() => { if (!Modal.stack.length && !S.meta.figIntro) { S.meta.figIntro = true; save(); showFigIntro(); } }, 1800); }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) Tg.flush(); else { Stats.visit(); scheduleRender(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { Tg.flush(); Rem.onHide(); } else { Stats.visit(); scheduleRender(); Rem.onShow(); } });
     window.addEventListener('resize', () => { if (UI.tab === 'mandala') scheduleRender(); });
   } catch (err) {
     console.error('Mandal-Art boot error', err);

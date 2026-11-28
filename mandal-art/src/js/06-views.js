@@ -60,6 +60,7 @@ function renderHQ() {
     '<div class="stat-tile"><b>' + tot.diary + '</b><span>записей</span></div><div class="stat-tile"><b>' + tot.relics + '/' + RELICS.length + '</b><span>реликвий</span></div><div class="stat-tile"><b>' + gotA + '/' + ACHIEVEMENTS.length + '</b><span>достижений</span></div></div>' +
     (sk.today ? '' : '<div class="note">Сегодня активности ещё не было: выполните задачу или сделайте запись, чтобы продолжить серию.</div>') + '</div>';
   h += Glass.card({ icon: 'cart', title: 'Магазин', sub: ShopUI.hqSub(), html: '<div class="row"><span class="note">' + esc(ShopUI.hqLine()) + '</span><button class="btn sm" data-act="shop-open">' + I('cart') + ' Открыть</button></div>' });
+  h += Glass.card({ icon: 'clock', title: 'Напоминания', sub: Rem.hqSub(), html: '<div class="row"><span class="note">' + esc(Rem.hqLine()) + '</span><button class="btn sm" data-act="rem-open">' + I('clock') + ' Настроить</button></div>' });
   h += Glass.card({
     icon: 'palette', title: 'Оформление', sub: LOOKS[Look.current()],
     html: Glass.nav({ act: 'look', aria: 'Образ оформления', active: Look.pref(), items: [{ v: 'auto', label: 'Авто' }, { v: 'glass', label: 'Стекло' }, { v: 'metal', label: 'Металл' }, { v: 'classic', label: 'Классика' }] }) + '<div class="note">' + esc(lookNote) + '</div>'

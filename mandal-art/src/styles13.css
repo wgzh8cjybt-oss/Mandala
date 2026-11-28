@@ -1,0 +1,26 @@
+/* ======================================================================
+   НАПОМИНАНИЯ («Возвращение к своему пути»): окно настроек и окно возврата после перерыва
+   ====================================================================== */
+.rem-body{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rem-body h3{margin:0}
+.rem-lead{font-size:12px;line-height:1.45;color:var(--muted)}
+.rem-sec{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border-soft)}
+.rem-sec>.t{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.rem-seg{width:100%}
+.rem-seg button{flex:1 1 0;min-width:0;padding-left:2px;padding-right:2px;white-space:nowrap}
+.rem-seg.two{display:grid;grid-template-columns:1fr 1fr}
+.rem-seg.two button{border-top:1px solid var(--border-soft)}
+.rem-seg.two button:nth-child(-n+2){border-top:0}
+.rem-seg button:disabled,.rem-time input:disabled,.switch:disabled{opacity:.55}
+.rem-time{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;min-width:0}
+.rem-time .field{width:auto;min-width:104px;max-width:132px;padding:7px 8px;font-size:16px;text-align:center}
+.rem-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.rem-list li{font-size:12px;line-height:1.45;color:var(--muted);padding-left:14px;position:relative}
+.rem-list li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--accent-2)}
+.rem-note{font-size:11px;line-height:1.4;color:var(--muted)}
+.rem-err{color:#f87171}
+.rem-wipe{align-self:center}
+.rem-goal{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:12px;border:1px solid var(--border-soft);background:var(--panel-in)}
+.rem-goal span{font-size:11px;color:var(--muted)}
+.rem-goal b{font-size:14px;line-height:1.35;color:var(--text);overflow-wrap:anywhere}
+body.fam-wh .rem-goal{border-radius:3px}

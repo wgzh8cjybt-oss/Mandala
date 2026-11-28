@@ -223,8 +223,20 @@ const Shop = (() => {
     return Number.isInteger(t) && t >= 1 ? t : null;
   }
 
+  /** Связь с сервером для других модулей (напоминания): правила магазина (закрыт, окно оплаты) тут не важны,
+      нужны только Telegram, адрес сервера, доступность и подтверждённый аккаунт. */
+  function apiState() {
+    if (!st.probed) return { ok: false, code: 'loading', text: 'Проверяю подключение к серверу…' };
+    if (!initData()) return { ok: false, code: 'no_telegram', text: 'Напоминания приходят от бота в Telegram, поэтому настроить их можно только внутри Telegram.' };
+    if (!st.base) return { ok: false, code: 'no_server', text: 'Эта сборка не подключена к серверу, поэтому напоминания недоступны.' };
+    if (!st.online) return { ok: false, code: 'offline', text: 'Сервер сейчас недоступен. Попробуйте позже.' };
+    if (!st.authed) return { ok: false, code: 'auth', text: st.err || 'Не удалось подтвердить аккаунт Telegram. Закройте и откройте приложение заново.' };
+    return { ok: true, code: 'ok', text: '' };
+  }
+  const api = (method, path, body, o) => call(method, path, body, o);
+
   return {
-    init, refresh, sync, history, status, product, reasonText, buy, customFigures, claim, slotLimit,
+    init, refresh, sync, history, status, product, reasonText, buy, customFigures, claim, slotLimit, apiState, api,
     ownsFigure: id => ownedFigIds().has(id),
     onChange(fn) { subs.push(fn); },
     get catalog() { return st.catalog || []; },
