@@ -47,7 +47,7 @@ export class MockTelegram {
   constructor(token = BOT_TOKEN) {
     this.token = token; this.calls = []; this.invoices = new Map(); this.ledger = []; this.messages = []; this.answers = new Map();
     this.failures = []; this.blockedChats = new Set(); this.webhook = null; this.commands = null; this.menuButton = null;
-    this.seq = { invoice: 0, charge: 0 }; this.clock = () => Math.floor(Date.now() / 1000);
+    this.subs = new Map(); this.subPolicy = 'any'; this.seq = { invoice: 0, charge: 0 }; this.clock = () => Math.floor(Date.now() / 1000);
   }
   async start() {
     this.server = http.createServer((req, res) => this._handle(req, res).catch(e => { res.writeHead(500); res.end(String(e && e.stack)); }));
@@ -66,10 +66,30 @@ export class MockTelegram {
   }
 
   /** Telegram списал Stars: операция появилась в реестре. Возвращает номер платежа (telegram_payment_charge_id). */
-  charge(userId, { amount, payload }) {
+  charge(userId, { amount, payload, subscription_period }) {
     const id = 'tgchg_' + String(++this.seq.charge).padStart(6, '0') + '_' + crypto.randomBytes(4).toString('hex');
-    this.ledger.push({ seq: this.ledger.length, id, amount, date: this.clock(), source: { type: 'user', user: tgUser(userId), transaction_type: 'invoice_payment', invoice_payload: payload } });
+    this.ledger.push({ seq: this.ledger.length, id, amount, date: this.clock(), source: { type: 'user', user: tgUser(userId), transaction_type: 'invoice_payment', invoice_payload: payload, ...(subscription_period ? { subscription_period } : {}) } });
     return id;
+  }
+
+  /* ---- подписки Stars. Поведение editUserStarSubscription здесь — разумная модель по документации Telegram, не копия настоящего сервера:
+          тексты ошибок придуманы; реально проверить, какой charge_id принимает Telegram и можно ли возобновить подписку, отключённую пользователем, можно только на настоящем боте. ---- */
+  /** Пользователь оформил подписку: Telegram помнит её по цепочке платежей. */
+  startSub(userId, inv, chargeId) {
+    const s = { userId, payload: inv.payload, amount: inv.amount, period: inv.subscription_period, charges: [chargeId], canceledBy: null };
+    this.subs.set(chargeId, s);
+    return s;
+  }
+  subOf(userId) { return [...this.subs.values()].filter(s => s.userId === userId).pop() || null; }
+  /** Пользователь сам отключил автопродление в настройках Telegram. */
+  userCancelSub(userId) { const s = this.subOf(userId); if (s) s.canceledBy = 'user'; return s; }
+  /** Подошёл срок: Telegram списывает Stars снова (если подписка не отключена). Возвращает номер нового платежа или null. */
+  renewSub(userId) {
+    const s = this.subOf(userId);
+    if (!s || s.canceledBy) return null;
+    const id = this.charge(userId, { amount: s.amount, payload: s.payload, subscription_period: s.period });
+    s.charges.push(id);
+    return { chargeId: id, sub: s };
   }
   refunded(chargeId) { return this.ledger.some(t => t.id === chargeId && t.receiver && t.receiver.type === 'user'); }
   /** Telegram вернул Stars (например, по запросу самого владельца вне нашего сервера или когда ответ до нас не дошёл). */
@@ -123,8 +143,12 @@ export class MockTelegram {
         if (typeof p.title !== 'string' || !p.title || Array.from(p.title).length > 32) return err(400, 'Bad Request: title must be 1-32 characters');
         if (typeof p.description !== 'string' || !p.description || Array.from(p.description).length > 255) return err(400, 'Bad Request: description must be 1-255 characters');
         if (typeof p.payload !== 'string' || !p.payload || Buffer.byteLength(p.payload) > 128) return err(400, 'Bad Request: payload must be 1-128 bytes');
+        if (p.subscription_period !== undefined) {
+          if (p.subscription_period !== 2592000) return err(400, 'Bad Request: SUBSCRIPTION_PERIOD_INVALID');
+          if (pr.amount > 10000) return err(400, 'Bad Request: subscription price is too high');
+        }
         const link = `https://t.me/$mockinv${++this.seq.invoice}`;
-        this.invoices.set(link, { title: p.title, description: p.description, payload: p.payload, amount: pr.amount, currency: p.currency });
+        this.invoices.set(link, { title: p.title, description: p.description, payload: p.payload, amount: pr.amount, currency: p.currency, subscription_period: p.subscription_period });
         return ok(link);
       }
       case 'answerPreCheckoutQuery': {
@@ -149,6 +173,16 @@ export class MockTelegram {
         const off = Number(p.offset || 0), lim = Math.min(100, Number(p.limit || 100));
         const sorted = this.ledger.slice().sort((a, b) => b.date - a.date || b.seq - a.seq);
         return ok({ transactions: sorted.slice(off, off + lim).map(({ seq, ...t }) => t) });
+      }
+      case 'editUserStarSubscription': {
+        if (!Number.isSafeInteger(p.user_id) || typeof p.telegram_payment_charge_id !== 'string' || typeof p.is_canceled !== 'boolean') return err(400, 'Bad Request: invalid arguments');
+        const s = [...this.subs.values()].find(x => x.charges.includes(p.telegram_payment_charge_id));
+        if (!s || s.userId !== p.user_id) return err(400, 'Bad Request: CHARGE_ID_INVALID');
+        const idx = s.charges.indexOf(p.telegram_payment_charge_id);
+        if ((this.subPolicy === 'first' && idx !== 0) || (this.subPolicy === 'last' && idx !== s.charges.length - 1)) return err(400, 'Bad Request: CHARGE_ID_INVALID');
+        if (p.is_canceled) { s.canceledBy = s.canceledBy || 'bot'; return ok(true); }
+        if (s.canceledBy === 'user') return err(400, 'Bad Request: SUBSCRIPTION_CANNOT_BE_RESUMED_BY_BOT');
+        s.canceledBy = null; return ok(true);
       }
       case 'getMyStarBalance': return ok({ amount: this.balance(), nanostar_amount: 0 });
       case 'setWebhook': {
@@ -216,10 +250,11 @@ export async function startServer(opts = {}) {
   const webhook = (update, o = {}) => req('POST', o.path || webhookPath, {
     headers: o.secret === null ? {} : { 'x-telegram-bot-api-secret-token': o.secret ?? WEBHOOK_SECRET }, body: update
   });
-  const successfulPaymentUpdate = ({ userId, payload, amount, chargeId, currency = 'XTR', updateId: uid }) => ({
+  const successfulPaymentUpdate = ({ userId, payload, amount, chargeId, currency = 'XTR', updateId: uid, recurring = false, first = false, expires = null }) => ({
     update_id: uid ?? nextUpdateId(),
     message: { message_id: ++msgId, date: mock.clock(), chat: { id: userId, type: 'private' }, from: tgUser(userId),
-      successful_payment: { currency, total_amount: amount, invoice_payload: payload, telegram_payment_charge_id: chargeId, provider_payment_charge_id: chargeId } }
+      successful_payment: { currency, total_amount: amount, invoice_payload: payload, telegram_payment_charge_id: chargeId, provider_payment_charge_id: chargeId,
+        ...(recurring ? { is_recurring: true } : {}), ...(first ? { is_first_recurring: true } : {}), ...(expires != null ? { subscription_expiration_date: expires } : {}) } }
   });
   const preCheckoutUpdate = ({ userId, payload, amount, currency = 'XTR', id }) => ({
     update_id: nextUpdateId(), pre_checkout_query: { id: id || 'pcq' + (++queryId), from: tgUser(userId), currency, total_amount: amount, invoice_payload: payload }
@@ -234,7 +269,9 @@ export async function startServer(opts = {}) {
     const answer = mock.answers.get(pc.pre_checkout_query.id) || null;
     if (!answer || !answer.ok) return { paid: false, answer };
     const chargeId = mock.charge(userId, inv);
-    const update = successfulPaymentUpdate({ userId, payload: inv.payload, amount: inv.amount, chargeId });
+    const sub = inv.subscription_period ? mock.startSub(userId, inv, chargeId) : null;
+    const update = successfulPaymentUpdate({ userId, payload: inv.payload, amount: inv.amount, chargeId,
+      ...(sub ? { recurring: true, first: true, expires: mock.clock() + inv.subscription_period } : {}), ...(o.update || {}) });
     if (o.missedWebhook) return { paid: true, chargeId, update, missed: true };
     const res = await webhook(update);
     return { paid: true, chargeId, update, res };
@@ -257,11 +294,20 @@ export async function startServer(opts = {}) {
     const p = await pay(ord.invoice_link, userId, o);
     return { order: ord, ...p };
   }
+  /** Подошёл срок продления: Telegram списывает Stars и присылает successful_payment с is_recurring. Если подписка отключена, платежа нет (null). */
+  async function renew(userId, o = {}) {
+    const r = mock.renewSub(userId);
+    if (!r) return null;
+    const update = successfulPaymentUpdate({ userId, payload: r.sub.payload, amount: r.sub.amount, chargeId: r.chargeId, recurring: true,
+      expires: o.expires === undefined ? mock.clock() + r.sub.period : o.expires, ...(o.update || {}) });
+    if (o.missedWebhook) return { chargeId: r.chargeId, update, missed: true };
+    return { chargeId: r.chargeId, update, res: await webhook(update) };
+  }
   const rights = async userId => (await as(userId).get('/api/me')).json.rights;
 
   return {
     cfg, db, ctx: app.ctx, app, mock, clock, logs, dir, base, publicDir, server,
-    req, as, admin: as(ADMIN_ID), webhook, webhookPath, nextUpdateId, successfulPaymentUpdate, preCheckoutUpdate, pay, order, buy, acceptTerms, rights,
+    req, as, admin: as(ADMIN_ID), webhook, webhookPath, nextUpdateId, successfulPaymentUpdate, preCheckoutUpdate, pay, renew, order, buy, acceptTerms, rights,
     q: (sql, ...p) => all(db, sql, ...p), q1: (sql, ...p) => one(db, sql, ...p),
     async close() {
       server.closeAllConnections?.();

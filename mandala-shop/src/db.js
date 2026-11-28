@@ -159,7 +159,35 @@ CREATE INDEX idx_rem_user ON reminder_log(tg_id, id DESC);
 CREATE INDEX idx_rem_created ON reminder_log(created_at);
 `;
 
-const MIGRATIONS = [SCHEMA_V1, SCHEMA_V2];
+// v3: подписка Mandala Premium (Stars). subscriptions — состояние подписки; в payments добавлены признаки рекуррентного платежа из Telegram.
+const SCHEMA_V3 = `
+ALTER TABLE payments ADD COLUMN is_recurring INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN is_first_recurring INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN sub_expires_at INTEGER;   -- subscription_expiration_date из платежа (мс) или рассчитанный срок
+ALTER TABLE payments ADD COLUMN subscription_id INTEGER;
+CREATE INDEX idx_payments_sub ON payments(subscription_id);
+
+CREATE TABLE subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tg_id INTEGER NOT NULL REFERENCES users(tg_id),
+  product_id TEXT NOT NULL REFERENCES products(id),
+  feature_code TEXT NOT NULL,
+  order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),   -- invoice_payload: он же приходит и при каждом продлении
+  first_charge_id TEXT NOT NULL, last_charge_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active','expired','refunded')),   -- «отменена» = active и auto_renew = 0, пока оплаченный срок не вышел
+  auto_renew INTEGER NOT NULL DEFAULT 1 CHECK (auto_renew IN (0,1)),
+  period_s INTEGER NOT NULL, amount INTEGER NOT NULL,
+  started_at INTEGER NOT NULL, paid_until INTEGER NOT NULL,
+  renewals INTEGER NOT NULL DEFAULT 0,
+  canceled_at INTEGER, canceled_by TEXT,
+  ended_at INTEGER, ended_reason TEXT,   -- not_renewed | canceled | refund
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_sub_user ON subscriptions(tg_id, status);
+CREATE INDEX idx_sub_until ON subscriptions(status, paid_until);
+`;
+
+const MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
 export function migrate(db) {

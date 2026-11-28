@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { all, one, run, tx } from './db.js';
 import { audit, event } from './ctx.js';
 import { getProduct, limitCheck, REASON_TEXT } from './catalog.js';
+import { premiumState } from './premium.js';
 import { ensureUserStub } from './users.js';
 import { HttpError, jsonParse } from './util.js';
 
@@ -43,6 +44,7 @@ export function revokeEntitlement(ctx, id, { reason, by }) {
     const row = one(ctx.db, 'SELECT * FROM entitlements WHERE id = ?', id);
     if (!row) throw new HttpError(404, 'not_found', 'Право не найдено');
     if (row.status !== 'active') throw new HttpError(409, 'not_active', 'Право уже отозвано');
+    if (row.kind === 'premium') throw new HttpError(409, 'use_refund', 'Premium — подписка: доступ закрывается возвратом последнего платежа (раздел «Платежи»), а не отзывом права.');
     revokeRow(ctx, row, reason, by);
     audit(ctx, by, 'entitlement.revoke', id, { tg_id: row.tg_id, product_id: row.product_id, reason });
     return true;
@@ -54,6 +56,7 @@ export function adminGrant(ctx, { tgId, productId, reason, actor }) {
   return tx(ctx.db, () => {
     const product = getProduct(ctx, productId);
     if (!product) throw new HttpError(404, 'not_found', 'Товар не найден');
+    if (product.kind === 'premium') throw new HttpError(409, 'not_grantable', 'Premium выдаётся только оплатой подписки; ручная выдача не поддерживается.');
     const why = limitCheck(ctx, tgId, product);
     if (why) throw new HttpError(409, why, REASON_TEXT[why] || why);
     ensureUserStub(ctx, tgId);
@@ -71,6 +74,7 @@ export function userRights(ctx, tgId) {
   let slotsExtra = 0;
   for (const r of rows) {
     const snap = jsonParse(r.grant_json, {});
+    if (r.kind === 'premium') continue;   // Premium считается по подписке (поле premium ниже), а не по записи права
     if (r.kind === 'flames') {
       if (!r.claimed_at) consumables.push({ id: r.id, product_id: r.product_id, flames: Number(snap.flames) || 0, source: r.source, created_at: r.created_at });
       continue;
@@ -79,8 +83,9 @@ export function userRights(ctx, tgId) {
     items.push({ id: r.id, product_id: r.product_id, kind: r.kind, grant: r.kind === 'slot' ? snap : (jsonParse(r.cur_grant, null) || snap), source: r.source, created_at: r.created_at });
   }
   const max = ctx.cfg.maxSlots;
-  const etag = crypto.createHash('sha1').update(JSON.stringify([items.map(i => [i.id, i.product_id]), consumables.map(c => c.id)])).digest('hex').slice(0, 12);
-  return { slots: { extra: slotsExtra, total: Math.min(max, 1 + slotsExtra), max }, items, consumables, etag };
+  const premium = premiumState(ctx, tgId);
+  const etag = crypto.createHash('sha1').update(JSON.stringify([items.map(i => [i.id, i.product_id]), consumables.map(c => c.id), premium.status, premium.until, premium.auto_renew])).digest('hex').slice(0, 12);
+  return { slots: { extra: slotsExtra, total: Math.min(max, 1 + slotsExtra), max }, items, consumables, premium, etag };
 }
 
 /** Клиент подтверждает, что применил огоньки у себя. Идемпотентно. */

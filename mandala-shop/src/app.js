@@ -9,6 +9,7 @@ import { backupDb, listBackups, run } from './db.js';
 import { Router, createHandler } from './http.js';
 import { expireStaleOrders } from './orders.js';
 import { reconcile } from './payments.js';
+import { ensurePremiumProduct, expireSubscriptions } from './premium.js';
 import { registerReminders, runReminders } from './reminders.js';
 import { DEFAULT_PAYSUPPORT, DEFAULT_TERMS } from './texts.js';
 
@@ -19,6 +20,7 @@ export function createApp({ cfg, db, tg, log, now = Date.now, publicDir }) {
   if (getSetting(ctx, 'terms_version') === null) setSetting(ctx, 'terms_version', cfg.termsVersion);
   if (getSetting(ctx, 'paysupport_text') === null) setSetting(ctx, 'paysupport_text', DEFAULT_PAYSUPPORT);
   seedCatalog(ctx);
+  ensurePremiumProduct(ctx);
 
   const router = new Router();
   registerApi(router, ctx);
@@ -31,9 +33,10 @@ export function createApp({ cfg, db, tg, log, now = Date.now, publicDir }) {
     /** закрывает просроченные заказы и чистит старые идентификаторы обновлений */
     housekeeping() {
       const n = expireStaleOrders(ctx);
+      const subsEnded = expireSubscriptions(ctx);
       const old = run(db, 'DELETE FROM processed_updates WHERE created_at < ?', now() - 30 * 86400e3).changes;
       const oldRem = run(db, 'DELETE FROM reminder_log WHERE created_at < ?', now() - 180 * 86400e3).changes;
-      if (n || old || oldRem) log.info('служебная очистка', { expired_orders: n, old_updates: old, old_reminders: oldRem });
+      if (n || old || oldRem || subsEnded) log.info('служебная очистка', { expired_orders: n, old_updates: old, old_reminders: oldRem, subscriptions_ended: subsEnded });
     },
     async backup(force = false) {
       const list = listBackups(backupDir), last = list.length ? list[list.length - 1].mtime : 0;

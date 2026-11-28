@@ -6,6 +6,7 @@ import { CATEGORIES, publicCatalog, shopEnabled } from './catalog.js';
 import { claimConsumables, userRights } from './entitlements.js';
 import { createOrder, getOrderForUser, orderView, userHistory } from './orders.js';
 import { quickReconcile } from './payments.js';
+import { analyticsAccess, changeAutoRenew, premiumState } from './premium.js';
 import { verifyInitData } from './telegram.js';
 import { acceptTerms, currentTermsVersion, termsState, upsertUser } from './users.js';
 import { DEFAULT_TERMS } from './texts.js';
@@ -43,7 +44,7 @@ export function authenticateAdmin(ctx, req) {
 const shopInfo = ctx => ({
   enabled: shopEnabled(ctx), currency: 'XTR', terms_version: currentTermsVersion(ctx),
   support_contact: getSetting(ctx, 'support_contact', ctx.cfg.supportContact) || null,
-  bot_username: ctx.cfg.botUsername || null
+  bot_username: ctx.cfg.botUsername || null, analytics_access: ctx.cfg.analyticsAccess
 });
 
 export function registerApi(r, ctx) {
@@ -51,7 +52,7 @@ export function registerApi(r, ctx) {
 
   r.add('GET', '/api/catalog', req => {
     const user = req.user || null;
-    return { ok: true, shop: shopInfo(ctx), categories: CATEGORIES, products: publicCatalog(ctx, user ? user.tg_id : null), authenticated: !!user };
+    return { ok: true, shop: shopInfo(ctx), categories: CATEGORIES.filter(c => c.id !== 'premium'), products: publicCatalog(ctx, user ? user.tg_id : null), authenticated: !!user };
   }, { auth: 'optional' });
 
   r.add('GET', '/api/terms', () => ({ ok: true, version: currentTermsVersion(ctx), text: getSetting(ctx, 'terms_text', DEFAULT_TERMS) }), { auth: 'none' });
@@ -98,6 +99,14 @@ export function registerApi(r, ctx) {
     if (o.status === 'paid') out.rights = userRights(ctx, req.user.tg_id);
     return out;
   }, { limit: { max: 60, windowMs: 60000, by: 'user' } });
+
+  /* ---- Premium: состояние, отмена и возобновление автопродления. Оформление — обычный заказ товара premium_30 (POST /api/orders). ---- */
+  r.add('GET', '/api/premium', req => ({ ok: true, premium: premiumState(ctx, req.user.tg_id), shop: shopInfo(ctx) }));
+  r.add('POST', '/api/premium/cancel', async req => ({ ok: true, premium: await changeAutoRenew(ctx, req.user.tg_id, true, { by: 'user' }) }), { limit: { max: 6, windowMs: 60000, by: 'user' } });
+  r.add('POST', '/api/premium/resume', async req => ({ ok: true, premium: await changeAutoRenew(ctx, req.user.tg_id, false, { by: 'user' }) }), { limit: { max: 6, windowMs: 60000, by: 'user' } });
+
+  // Доступ к аналитике решает сервер при каждом обращении (клиентскому флагу не верим).
+  r.add('GET', '/api/analytics/access', req => ({ ok: true, access: analyticsAccess(ctx, req.user.tg_id), premium: premiumState(ctx, req.user.tg_id) }), { limit: { max: 120, windowMs: 60000, by: 'user' } });
 
   r.add('POST', '/api/claim', req => {
     const ids = req.body && req.body.ids;

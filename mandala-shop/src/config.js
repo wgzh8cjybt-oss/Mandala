@@ -67,6 +67,7 @@ export function loadConfig(env = process.env) {
     orderTtlSec: int(env.ORDER_TTL_SEC, 3600),
     maxSlots: int(env.MAX_SLOTS, 10),
     starUsdEstimate: Number(env.STAR_USD_ESTIMATE || 0.013),
+    analyticsAccess: (env.ANALYTICS_ACCESS || 'free').trim().toLowerCase(),   // free — аналитика открыта всем; premium — только подписчикам
     statsTz: env.STATS_TZ || 'Europe/Kiev',
     backupEveryHours: int(env.BACKUP_EVERY_HOURS, 6), backupKeep: int(env.BACKUP_KEEP, 28),
     reconcileEveryHours: int(env.RECONCILE_EVERY_HOURS, 24),
@@ -83,6 +84,7 @@ export function loadConfig(env = process.env) {
     if (!Number.isFinite(v) || v < lo || v > hi) p.push(`${k}: число от ${lo} до ${hi}`);
   }
   if (!(cfg.starUsdEstimate >= 0 && cfg.starUsdEstimate < 10)) p.push('STAR_USD_ESTIMATE: число от 0 до 10');
+  if (!['free', 'premium'].includes(cfg.analyticsAccess)) p.push('ANALYTICS_ACCESS: free или premium');
   try { new Intl.DateTimeFormat('en', { timeZone: cfg.statsTz }); } catch { p.push('STATS_TZ: неизвестный часовой пояс'); }
   if (p.length) throw new ConfigError(p);
   return cfg;

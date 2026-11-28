@@ -7,6 +7,7 @@ import { adminGrant, revokeEntitlement } from './entitlements.js';
 import { backupDb, listBackups } from './db.js';
 import { deleteMedia, listMedia, saveMedia } from './media.js';
 import { reconcile, refundPayment } from './payments.js';
+import { changeAutoRenew, premiumAdminView, premiumSubscribers, subscriptionsOf } from './premium.js';
 import { reminderAdminView } from './reminders.js';
 import { financialStats } from './stats.js';
 import { HttpError, clip, isInt, jsonParse } from './util.js';
@@ -34,6 +35,13 @@ export function registerAdmin(r, ctx) {
   const A = (method, p, fn, opts = {}) => r.add(method, '/api/admin' + p, fn, { ...opts, auth: 'admin' });
 
   A('GET', '/reminders', () => ({ ok: true, ...reminderAdminView(ctx) }));
+
+  /* ---- Premium: сводка (7/30/90 дней, 12 месяцев), подписчики, отмена/возобновление автопродления ---- */
+  A('GET', '/premium', req => ({ ok: true, ...premiumAdminView(ctx, Number(req.query.days) || 30), analytics_access: ctx.cfg.analyticsAccess }));
+  A('GET', '/premium/subscribers', req => { const { limit, offset } = page(req); return { ok: true, ...premiumSubscribers(ctx, { status: String(req.query.status || ''), limit, offset }) }; });
+  const subOwner = id => { const s = one(ctx.db, 'SELECT id, tg_id FROM subscriptions WHERE id = ?', id); if (!s) throw new HttpError(404, 'not_found', 'Подписка не найдена'); return s; };
+  A('POST', '/premium/:id/cancel', async req => { const s = subOwner(Number(req.params.id)); return { ok: true, premium: await changeAutoRenew(ctx, s.tg_id, true, { by: req.actor, subId: s.id }) }; });
+  A('POST', '/premium/:id/resume', async req => { const s = subOwner(Number(req.params.id)); return { ok: true, premium: await changeAutoRenew(ctx, s.tg_id, false, { by: req.actor, subId: s.id }) }; });
 
   A('GET', '/meta', () => ({
     ok: true, categories: CATEGORIES, kinds: KINDS, statuses: STATUSES, families: FAMILIES, rights: RIGHTS,
@@ -113,7 +121,7 @@ export function registerAdmin(r, ctx) {
     const user = isInt(id) ? one(ctx.db, 'SELECT * FROM users WHERE tg_id = ?', id) : null;
     if (!user) throw new HttpError(404, 'not_found', 'Пользователь не найден');
     return {
-      ok: true, user,
+      ok: true, user, subscriptions: subscriptionsOf(ctx, id),
       orders: all(ctx.db, 'SELECT * FROM orders WHERE tg_id = ? ORDER BY created_at DESC LIMIT 100', id).map(o => ({ ...o, product_snapshot: undefined, title: jsonParse(o.product_snapshot, {}).title })),
       payments: all(ctx.db, 'SELECT id, charge_id, order_id, amount, status, anomaly, created_at, refunded_at FROM payments WHERE tg_id = ? ORDER BY created_at DESC LIMIT 100', id),
       entitlements: all(ctx.db, 'SELECT id, product_id, kind, source, order_id, status, created_at, granted_by, revoked_at, revoke_reason, claimed_at FROM entitlements WHERE tg_id = ? ORDER BY id DESC LIMIT 200', id)
@@ -140,7 +148,7 @@ export function registerAdmin(r, ctx) {
   A('GET', '/payments', req => {
     const { limit, offset } = page(req);
     const st = String(req.query.status || ''), q = String(req.query.q || '').trim();
-    const rows = all(ctx.db, `SELECT p.id, p.charge_id, p.order_id, p.tg_id, p.amount, p.status, p.anomaly, p.source, p.created_at, p.refunded_at, p.refund_reason, p.refunded_by, p.refund_error, p.resolved_at, p.resolve_note, u.username
+    const rows = all(ctx.db, `SELECT p.id, p.charge_id, p.is_recurring, p.is_first_recurring, p.sub_expires_at, p.subscription_id, p.order_id, p.tg_id, p.amount, p.status, p.anomaly, p.source, p.created_at, p.refunded_at, p.refund_reason, p.refunded_by, p.refund_error, p.resolved_at, p.resolve_note, u.username
       FROM payments p LEFT JOIN users u ON u.tg_id = p.tg_id
       WHERE (? = '' OR p.status = ?) AND (? = '' OR p.charge_id = ? OR p.order_id = ? OR CAST(p.tg_id AS TEXT) = ?)
       ORDER BY p.created_at DESC LIMIT ? OFFSET ?`, st, st, q, q, q, q, limit, offset);

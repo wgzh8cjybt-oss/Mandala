@@ -46,7 +46,8 @@ export async function createOrder(ctx, user, productId) {
   try {
     link = await ctx.tg.createInvoiceLink({
       title: clip(product.title, 32), description: clip(product.description || product.title, 255),
-      payload: step.id, label: clip(product.title, 32), amount: product.price_stars
+      payload: step.id, label: clip(product.title, 32), amount: product.price_stars,
+      subscriptionPeriod: product.kind === 'premium' ? (Number(product.grant.period_s) || 2592000) : undefined
     });
     if (typeof link !== 'string' || !/^https:\/\//.test(link)) throw new Error('Telegram вернул неожиданный ответ вместо ссылки');
   } catch (e) {

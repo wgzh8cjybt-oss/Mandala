@@ -43,9 +43,12 @@ export class TelegramApi {
 
   getMe() { return this.call('getMe'); }
   /** Счёт в Stars: валюта XTR, provider_token не указывается, ровно одна позиция цены. */
-  createInvoiceLink({ title, description, payload, label, amount }) {
-    return this.call('createInvoiceLink', { title, description, payload, currency: 'XTR', prices: [{ label, amount }] });
+  createInvoiceLink({ title, description, payload, label, amount, subscriptionPeriod }) {
+    // subscription_period (только XTR): Telegram принимает единственное значение 2592000 (30 дней); продления он списывает сам.
+    return this.call('createInvoiceLink', { title, description, payload, currency: 'XTR', prices: [{ label, amount }], ...(subscriptionPeriod ? { subscription_period: subscriptionPeriod } : {}) });
   }
+  /** Отключить (is_canceled = true) или вернуть (false) автопродление подписки. Доступ остаётся до конца оплаченного периода. */
+  editUserStarSubscription(userId, chargeId, isCanceled) { return this.call('editUserStarSubscription', { user_id: userId, telegram_payment_charge_id: chargeId, is_canceled: !!isCanceled }); }
   answerPreCheckoutQuery(id, ok, errorMessage) {
     return this.call('answerPreCheckoutQuery', ok ? { pre_checkout_query_id: id, ok: true } : { pre_checkout_query_id: id, ok: false, error_message: errorMessage || 'Оплата невозможна' });
   }
@@ -68,6 +71,7 @@ export const BOT_COMMANDS = [
   { command: 'paysupport', description: 'Помощь с оплатой и возвратом' },
   { command: 'terms', description: 'Условия покупки' },
   { command: 'support', description: 'Поддержка' },
+  { command: 'premium', description: 'Статус Premium' },
   { command: 'remind', description: 'Напоминания о ваших целях' },
   { command: 'stop', description: 'Отключить напоминания' }
 ];

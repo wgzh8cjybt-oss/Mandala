@@ -13,9 +13,10 @@ export const CATEGORIES = [
   { id: 'effects', title: 'Эффекты' },
   { id: 'characters', title: 'Персонажи и коллекции' },
   { id: 'rewards', title: 'Награды' },
-  { id: 'features', title: 'Функции' }
+  { id: 'features', title: 'Функции' },
+  { id: 'premium', title: 'Premium' }   // подписка продаётся отдельным экраном, в общем каталоге её нет
 ];
-export const KINDS = ['slot', 'universe', 'background', 'animated_bg', 'effect', 'relic', 'figure', 'flames', 'feature'];
+export const KINDS = ['slot', 'universe', 'background', 'animated_bg', 'effect', 'relic', 'figure', 'flames', 'feature', 'premium'];
 export const RIGHTS = ['own', 'licensed', 'pending'];   // pending = права на изображения не подтверждены
 export const STATUSES = ['active', 'hidden', 'soldout', 'archived'];
 export const FAMILIES = ['', 'wh', 'op', 'sc'];
@@ -61,6 +62,11 @@ export function validateGrant(kind, g) {
       return { flames: g.flames };
     }
     case 'feature': return { feature: oneOf(g.feature, FEATURES, 'grant.feature') };
+    case 'premium': {
+      if (g.feature !== 'analytics_premium') throw bad('grant.feature: analytics_premium');
+      if (g.period_s !== 2592000) throw bad('grant.period_s: 2592000 (30 дней; другое значение Telegram не принимает)');
+      return { feature: g.feature, period_s: g.period_s };
+    }
     case 'effect': return { preset: oneOf(g.preset, EFFECT_PRESETS, 'grant.preset') };
     case 'background': case 'animated_bg': {
       const presets = kind === 'background' ? BG_PRESETS : ANIM_PRESETS;
@@ -197,6 +203,7 @@ export const extraSlots = (ctx, tgId) => {
 /** Ограничения владения (без учёта статуса товара): null или машинный код причины. */
 export function limitCheck(ctx, tgId, product) {
   if (product.max_per_user > 0 && ownedCount(ctx, tgId, product.id) >= product.max_per_user) return 'owned';
+  if (product.kind === 'premium' && one(ctx.db, "SELECT 1 FROM subscriptions WHERE tg_id = ? AND status = 'active' AND paid_until > ?", tgId, ctx.now())) return 'already_premium';
   if (product.kind === 'slot' && 1 + extraSlots(ctx, tgId) + (product.grant.slots || 0) > ctx.cfg.maxSlots) return 'slot_limit';
   return null;
 }
@@ -212,12 +219,13 @@ export function availability(ctx, tgId, product) {
 
 export const REASON_TEXT = {
   shop_paused: 'Магазин временно закрыт.', soldout: 'Товар закончился.', unavailable: 'Товар недоступен.',
-  owned: 'Этот товар у вас уже есть.', slot_limit: 'Достигнут максимум слотов мандал.'
+  owned: 'Этот товар у вас уже есть.', slot_limit: 'Достигнут максимум слотов мандал.',
+  already_premium: 'Premium уже подключён. Автопродлением можно управлять в приложении: Штаб → Premium.'
 };
 
 /** Публичный каталог. Для авторизованного пользователя добавляет owned/can_buy. */
 export function publicCatalog(ctx, tgId) {
-  const rows = listAllProducts(ctx).filter(p => (p.status === 'active' || p.status === 'soldout') && rightsVisible(ctx, tgId, p));
+  const rows = listAllProducts(ctx).filter(p => p.kind !== 'premium' && (p.status === 'active' || p.status === 'soldout') && rightsVisible(ctx, tgId, p));
   return rows.map(p => {
     const out = { id: p.id, category: p.category, kind: p.kind, title: p.title, description: p.description, family: p.family, rights_status: p.rights_status, preview_url: p.preview_url, price_stars: p.price_stars, status: p.status, grant: p.grant, max_per_user: p.max_per_user, sort: p.sort };
     if (tgId) { out.owned = ownedCount(ctx, tgId, p.id); const a = availability(ctx, tgId, p); out.can_buy = a.can; if (!a.can) out.reason = a.reason; }

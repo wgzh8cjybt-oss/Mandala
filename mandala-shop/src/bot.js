@@ -1,6 +1,7 @@
 // Диспетчер обновлений Telegram (вебхук): платежи, возвраты и команды бота.
 import { all } from './db.js';
 import { getSetting } from './ctx.js';
+import { premiumState } from './premium.js';
 import { markReachable, remindStatusText, stopReminders } from './reminders.js';
 import { markUpdate, handlePreCheckout, handleSuccessfulPayment, handleRefundedPayment, safeSend } from './payments.js';
 import { DEFAULT_PAYSUPPORT, DEFAULT_TERMS, helpText, startText, supportText } from './texts.js';
@@ -19,6 +20,15 @@ export async function handleUpdate(ctx, update) {
 }
 
 const STATUS_RU = { created: 'создан', pending: 'ожидает оплаты', paid: 'оплачен', cancelled: 'отменён', expired: 'истёк', failed: 'ошибка', refunded: 'возвращён' };
+
+const fmtDay = (ctx, ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: ctx.cfg.statsTz, day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(ms));
+function premiumText(ctx, tgId) {
+  const p = premiumState(ctx, tgId);
+  const how = '\n\nУправлять подпиской: приложение → Штаб → Premium или Telegram → Настройки → Звёзды → Подписки.';
+  if (p.status === 'active') return `Mandala Premium активен до ${fmtDay(ctx, p.until)}. Автопродление включено: раз в 30 дней спишется ${p.price_stars} Stars.` + how;
+  if (p.status === 'canceled') return `Mandala Premium действует до ${fmtDay(ctx, p.until)}, автопродление отключено. После этой даты доступ закончится.` + how;
+  return `Mandala Premium: расширенная аналитика. ${p.price_stars} Stars за 30 дней, автопродление; отключить можно в любой момент, доступ сохранится до конца оплаченного периода. Подключить: приложение → Штаб → Premium.`;
+}
 
 async function handleText(ctx, m, updateId) {
   if (!markUpdate(ctx, updateId, 'message')) return { duplicate: true };
@@ -50,6 +60,9 @@ async function handleText(ctx, m, updateId) {
       break;
     case 'stop':
       await safeSend(ctx, chat, stopReminders(ctx, m.from.id));
+      break;
+    case 'premium':
+      await safeSend(ctx, chat, premiumText(ctx, m.from.id), url.startsWith('https://') ? { reply_markup: { inline_keyboard: [[{ text: 'Открыть Mandal-Art', web_app: { url } }]] } } : {});
       break;
     case 'support':
       await safeSend(ctx, chat, escHtml(supportText(getSetting(ctx, 'support_contact', ctx.cfg.supportContact))));

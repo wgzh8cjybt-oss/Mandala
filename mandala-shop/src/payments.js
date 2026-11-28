@@ -5,6 +5,7 @@ import { all, one, run, tx } from './db.js';
 import { audit, event, setSetting } from './ctx.js';
 import { getProduct, limitCheck, shopEnabled, REASON_TEXT } from './catalog.js';
 import { grantEntitlement, revokeForOrder } from './entitlements.js';
+import { endSubscriptionByRefund, renewSubscription, startSubscription, stopRenewalAfterRefund, subOfPayload } from './premium.js';
 import { ensureUserStub, getUser } from './users.js';
 import { HttpError, clip, escHtml, jsonParse } from './util.js';
 
@@ -36,6 +37,14 @@ function decidePreCheckout(ctx, q) {
   if (!order) return reject('unknown_order', 'Заказ не найден. Откройте магазин в приложении и оформите покупку заново.');
   if (order.tg_id !== q.from.id) return reject('user_mismatch', 'Этот счёт выставлен другому пользователю.');
   if (q.currency !== 'XTR' || q.total_amount !== order.amount) return reject('amount_mismatch', 'Сумма счёта не совпадает с заказом. Оформите покупку заново.');
+  // Подписка: Telegram обычно не присылает pre_checkout для продлений, но если пришлёт — продление не должно сломаться.
+  const psub = jsonParse(order.product_snapshot, {}).kind === 'premium' && order.status === 'paid' ? subOfPayload(ctx, order.id) : null;
+  if (psub) {
+    if (psub.status === 'refunded') return reject('subscription_ended', 'Подписка закрыта. Оформите Premium заново в приложении.');
+    if (q.total_amount !== psub.amount) return reject('amount_mismatch', 'Сумма счёта не совпадает с подпиской.');
+    event(ctx, 'pre_checkout_ok', { ref: order.id, tgId: order.tg_id, data: { amount: q.total_amount, renewal: true } });
+    return { ok: true };
+  }
   if (order.status === 'paid' || order.status === 'refunded') return reject('already_paid', 'Этот заказ уже оплачен.');
   if (order.status !== 'pending') return reject('order_closed', 'Счёт закрыт. Откройте магазин и оформите покупку заново.');
   if (order.expires_at < ctx.now()) {
@@ -79,25 +88,35 @@ export function recordPayment(ctx, p) {
       return { result: 'duplicate', payment: existing };
     }
     const order = typeof p.payload === 'string' && p.payload ? one(ctx.db, 'SELECT * FROM orders WHERE id = ?', p.payload) : null;
+    const snap0 = order ? jsonParse(order.product_snapshot, {}) : {};
+    const isPremiumOrder = !!order && snap0.kind === 'premium';
+    const sub = isPremiumOrder ? subOfPayload(ctx, order.id) : null;   // подписка уже есть → этот платёж — продление
     let anomaly = null;
     if (p.currency !== 'XTR') anomaly = 'currency';
     else if (!order) anomaly = 'unknown_order';
     else if (order.tg_id !== p.tgId) anomaly = 'user_mismatch';
+    else if (sub) { if (sub.amount !== p.amount) anomaly = 'amount_mismatch'; else if (sub.status === 'refunded') anomaly = 'subscription_refunded'; }
     else if (order.amount !== p.amount) anomaly = 'amount_mismatch';
     else if (order.status === 'paid' || order.status === 'refunded') anomaly = 'order_already_paid';
     else if (order.status === 'failed') anomaly = 'order_failed';
 
     const t = ctx.now();
     if (p.tgId) ensureUserStub(ctx, p.tgId);
-    const ins = run(ctx.db, `INSERT INTO payments(charge_id, provider_charge_id, order_id, tg_id, amount, currency, payload, status, anomaly, source, created_at, raw_json)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, p.chargeId, p.providerChargeId || null, anomaly === 'unknown_order' ? null : (order ? order.id : null), p.tgId || null, p.amount, p.currency,
-    p.payload == null ? null : clip(p.payload, 200), anomaly ? 'anomaly' : 'succeeded', anomaly, p.source || 'webhook', t, p.raw ? JSON.stringify(p.raw) : null);
+    const ins = run(ctx.db, `INSERT INTO payments(charge_id, provider_charge_id, order_id, tg_id, amount, currency, payload, status, anomaly, source, created_at, raw_json, is_recurring, is_first_recurring)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.chargeId, p.providerChargeId || null, anomaly === 'unknown_order' ? null : (order ? order.id : null), p.tgId || null, p.amount, p.currency,
+    p.payload == null ? null : clip(p.payload, 200), anomaly ? 'anomaly' : 'succeeded', anomaly, p.source || 'webhook', t, p.raw ? JSON.stringify(p.raw) : null,
+    sub || isPremiumOrder || p.isRecurring ? 1 : 0, !sub && (isPremiumOrder || p.isFirstRecurring) ? 1 : 0);
     const paymentId = Number(ins.lastInsertRowid);
     const payment = one(ctx.db, 'SELECT * FROM payments WHERE id = ?', paymentId);
 
     if (anomaly) {
       event(ctx, 'payment_anomaly', { ref: p.chargeId, tgId: p.tgId, data: { anomaly, amount: p.amount, payload: clip(p.payload || '', 200), order: order ? order.id : null } });
       return { result: 'anomaly', anomaly, payment, order };
+    }
+    if (sub) {   // продление подписки: тот же заказ, новый платёж; срок продлевается, повторной выдачи права нет
+      const after = renewSubscription(ctx, { sub, payment, expSec: p.subExpSec });
+      event(ctx, 'payment_succeeded', { ref: p.chargeId, tgId: p.tgId, data: { order: order.id, amount: p.amount, product_id: order.product_id, source: p.source, renewal: true, subscription: sub.id } });
+      return { result: 'renewed', payment, order, subscription: after, title: snap0.title || order.product_id };
     }
     if (order.status === 'expired' || order.status === 'cancelled') event(ctx, 'late_payment', { ref: order.id, tgId: p.tgId, data: { order_status: order.status } });
     run(ctx.db, "UPDATE orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ?", t, t, order.id);
@@ -106,12 +125,17 @@ export function recordPayment(ctx, p) {
     const product = { id: order.product_id, kind: snap.kind || (cur && cur.kind), grant: snap.grant || (cur && cur.grant) || {} };
     const entId = grantEntitlement(ctx, { tgId: p.tgId, product, source: 'purchase', orderId: order.id, paymentId });
     event(ctx, 'payment_succeeded', { ref: p.chargeId, tgId: p.tgId, data: { order: order.id, amount: p.amount, product_id: order.product_id, source: p.source, entitlement: entId } });
-    return { result: 'granted', payment, order, title: snap.title || order.product_id };
+    const subscription = product.kind === 'premium' ? startSubscription(ctx, { tgId: p.tgId, product, order, payment, expSec: p.subExpSec }) : null;
+    return { result: 'granted', payment, order, title: snap.title || order.product_id, subscription };
   });
 }
 
+const fmtDate = (ctx, ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: ctx.cfg.statsTz, day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(ms));
+
 async function afterPayment(ctx, res, tgId, amount) {
-  if (res.result === 'granted') {
+  if (res.result === 'granted' && res.subscription) {
+    await safeSend(ctx, tgId, `Mandala Premium подключён до ${escHtml(fmtDate(ctx, res.subscription.paid_until))}.\nСписание ${amount} Stars раз в 30 дней. Автопродление можно отключить в любой момент: приложение → Штаб → Premium или Telegram → Настройки → Звёзды → Подписки. Доступ сохранится до конца оплаченного периода.\nНомер заказа: <code>${escHtml(res.order.id)}</code>`);
+  } else if (res.result === 'granted') {
     await safeSend(ctx, tgId, `Оплата получена: «${escHtml(res.title)}», ${amount} Stars.\nПраво уже добавлено в ваш аккаунт — откройте приложение (при необходимости нажмите «Обновить права» в магазине).\nНомер заказа: <code>${escHtml(res.order.id)}</code>`);
   } else if (res.result === 'anomaly') {
     await notifyAdmins(ctx, `Платёж требует разбора: ${escHtml(res.anomaly)}.\nStars: ${amount}, пользователь: <code>${tgId}</code>, платёж №${res.payment.id}.\nПрава не выданы. Откройте админку → «Платежи»: можно вернуть Stars или решить вручную.`, 'anomaly:' + res.payment.id);
@@ -130,7 +154,9 @@ export async function handleSuccessfulPayment(ctx, msg, updateId) {
   }
   const res = recordPayment(ctx, {
     chargeId: sp.telegram_payment_charge_id, providerChargeId: sp.provider_payment_charge_id, tgId: payer, amount: sp.total_amount,
-    currency: sp.currency, payload: sp.invoice_payload, source: 'webhook', updateId, raw: { currency: sp.currency, total_amount: sp.total_amount, invoice_payload: sp.invoice_payload, telegram_payment_charge_id: sp.telegram_payment_charge_id, provider_payment_charge_id: sp.provider_payment_charge_id || null }
+    currency: sp.currency, payload: sp.invoice_payload, source: 'webhook', updateId, isRecurring: sp.is_recurring === true, isFirstRecurring: sp.is_first_recurring === true,
+    subExpSec: Number.isSafeInteger(sp.subscription_expiration_date) ? sp.subscription_expiration_date : null,
+    raw: { is_recurring: sp.is_recurring === true, is_first_recurring: sp.is_first_recurring === true, subscription_expiration_date: sp.subscription_expiration_date || null, currency: sp.currency, total_amount: sp.total_amount, invoice_payload: sp.invoice_payload, telegram_payment_charge_id: sp.telegram_payment_charge_id, provider_payment_charge_id: sp.provider_payment_charge_id || null }
   });
   await afterPayment(ctx, res, payer, sp.total_amount);
   return res;
@@ -143,26 +169,40 @@ export function finalizeRefund(ctx, payment, { by, reason }) {
   const r = run(ctx.db, `UPDATE payments SET status = 'refunded', refunded_at = ?, refund_reason = COALESCE(refund_reason, ?), refunded_by = COALESCE(refunded_by, ?), refund_error = NULL
     WHERE id = ? AND status IN ('succeeded','refund_pending','anomaly')`, t, reason || null, String(by), payment.id);
   if (!r.changes) return { noop: true };
-  let revoked = 0;
-  if (payment.order_id) {
+  let revoked = 0, subscription = null;
+  if (payment.order_id && payment.subscription_id) {   // подписка: закрываем доступ, только если возвращён последний платёж
+    const e = endSubscriptionByRefund(ctx, payment, { by });
+    revoked = e.revoked; if (e.ended) subscription = e.sub;
+    if (e.first) run(ctx.db, "UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ? AND status = 'paid'", t, t, payment.order_id);
+  } else if (payment.order_id) {
     run(ctx.db, "UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ? AND status IN ('paid','pending','expired','cancelled')", t, t, payment.order_id);
     revoked = revokeForOrder(ctx, payment.order_id, { reason: 'refund', by });
   }
   event(ctx, 'refund_succeeded', { ref: payment.charge_id, tgId: payment.tg_id, data: { payment_id: payment.id, amount: payment.amount, by: String(by), revoked } });
-  return { refunded: true, revoked };
+  return { refunded: true, revoked, subscription };
+}
+
+/** Продление подписки надо остановить в Telegram, иначе после возврата Stars спишутся снова. Не вышло — предупреждаем владельца. */
+async function stopRenewal(ctx, sub) {
+  const ok = await stopRenewalAfterRefund(ctx, sub);
+  if (!ok) await notifyAdmins(ctx, `Платёж подписки возвращён, но автопродление в Telegram отключить не удалось (подписка №${sub.id}, пользователь <code>${sub.tg_id}</code>). Отключите её вручную в админке («Premium») или повторите возврат: иначе Stars спишутся снова.`, 'substop:' + sub.id);
+  return ok;
 }
 
 /** Telegram сообщил о возврате (message.refunded_payment) — синхронизируем состояние. */
-export function handleRefundedPayment(ctx, msg, updateId) {
+export async function handleRefundedPayment(ctx, msg, updateId) {
   const rp = msg.refunded_payment;
   const chargeId = rp && rp.telegram_payment_charge_id;
-  return tx(ctx.db, () => {
+  const res = tx(ctx.db, () => {
     if (!markUpdate(ctx, updateId, 'refunded_payment')) return { duplicate: true };
     if (typeof chargeId !== 'string' || !chargeId) { event(ctx, 'refund_malformed', { data: { update_id: updateId } }); return { malformed: true }; }
     const pay = one(ctx.db, 'SELECT * FROM payments WHERE charge_id = ?', chargeId);
     if (!pay) { event(ctx, 'refund_unknown', { ref: chargeId, data: { amount: rp.total_amount } }); return { unknown: true }; }
     return finalizeRefund(ctx, pay, { by: 'telegram', reason: 'refunded_payment' });
   });
+  if (res && res.subscription) await stopRenewal(ctx, res.subscription);
+  if (res && res.subscription) { const { subscription, ...rest } = res; return { ...rest, subscription_ended: true }; }
+  return res;
 }
 
 const REFUND_RETRY_MS = 60000;
@@ -200,7 +240,9 @@ export async function refundPayment(ctx, { paymentId, reason, actor }) {
     }
   }
   const out = tx(ctx.db, () => finalizeRefund(ctx, one(ctx.db, 'SELECT * FROM payments WHERE id = ?', pay.id), { by: actor, reason }));
-  return { payment_id: pay.id, ...out };
+  const { subscription, ...rest } = out;
+  if (subscription) await stopRenewal(ctx, subscription);
+  return { payment_id: pay.id, ...rest, subscription_ended: !!subscription };
 }
 
 /* ---------------- сверка с Telegram (getStarTransactions) ---------------- */
@@ -233,11 +275,12 @@ export async function reconcile(ctx, { maxPages = 10, actor = 'system' } = {}) {
     for (const t of purchases.slice().reverse()) {
       if (one(ctx.db, 'SELECT 1 FROM payments WHERE charge_id = ?', t.id)) continue;
       const r = recordPayment(ctx, { chargeId: t.id, tgId: t.source.user.id, amount: t.amount, currency: 'XTR', payload: t.source.invoice_payload, source: 'reconcile', raw: { id: t.id, amount: t.amount, date: t.date } });
-      if (r.result !== 'granted' && r.result !== 'anomaly') continue;
-      if (r.result === 'granted') sum.new_payments++; else sum.anomalies++;
+      if (r.result !== 'granted' && r.result !== 'renewed' && r.result !== 'anomaly') continue;
+      if (r.result === 'anomaly') sum.anomalies++; else sum.new_payments++;
       if (refundIds.has(t.id)) {   // платёж уже возвращён в Telegram: не радуем пользователя уведомлением, сразу закрываем
         const f = tx(ctx.db, () => finalizeRefund(ctx, r.payment, { by: 'reconcile', reason: 'refund_in_telegram' }));
         if (f.refunded) sum.new_refunds++;
+        if (f.subscription) await stopRenewal(ctx, f.subscription);
         continue;
       }
       await afterPayment(ctx, r, t.source.user.id, t.amount);
@@ -245,7 +288,7 @@ export async function reconcile(ctx, { maxPages = 10, actor = 'system' } = {}) {
     // 2) возвраты по платежам, которые у нас ещё не отмечены возвращёнными
     for (const id of refundIds) {
       const pay = one(ctx.db, 'SELECT * FROM payments WHERE charge_id = ?', id);
-      if (pay && pay.status !== 'refunded') { const f = tx(ctx.db, () => finalizeRefund(ctx, pay, { by: 'reconcile', reason: 'refund_in_telegram' })); if (f.refunded) sum.new_refunds++; }
+      if (pay && pay.status !== 'refunded') { const f = tx(ctx.db, () => finalizeRefund(ctx, pay, { by: 'reconcile', reason: 'refund_in_telegram' })); if (f.refunded) sum.new_refunds++; if (f.subscription) await stopRenewal(ctx, f.subscription); }
     }
     tx(ctx.db, () => { setSetting(ctx, 'last_reconcile_at', String(ctx.now())); event(ctx, 'reconcile', { data: { ...sum, by: String(actor) } }); });
     return sum;
