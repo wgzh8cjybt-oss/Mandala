@@ -75,10 +75,10 @@ const EXPECT = { onepiece: 'glass', purple: 'glass', cyan: 'glass', wh40k: 'meta
   ok('fx off: glass panel loses the blur', ['none', '', null].includes(await cs('#hdr', 'backdropFilter')));
   await page.evaluate(() => { S.settings.fx = 'lite'; FX.apply(); }); await page.waitForTimeout(250);
   const lite = await cs('#hdr', 'backdropFilter');
-  ok('fx lite: glass panel keeps a (smaller) blur', lite && lite !== 'none' && /blur\(9px\)/.test(lite), lite);
+  ok('fx lite: glass panel keeps a (smaller) blur', lite && lite !== 'none' && /blur\(12px\)/.test(lite), lite);
   await page.evaluate(() => { S.settings.fx = 'full'; FX.apply(); }); await page.waitForTimeout(250);
   const full = await cs('#hdr', 'backdropFilter');
-  ok('fx full: glass panel blur is 20px', /blur\(20px\)/.test(full || ''), full);
+  ok('fx full: glass panel blur is 30px (dark matte iPhone-style glass)', /blur\(30px\)/.test(full || ''), full);
   // данные: настройка попадает в экспорт и возвращается из импорта
   const rt = await page.evaluate(() => { S.settings.look = 'glass'; const p = parseImport(exportData()); return p.ok ? p.state.settings.look : 'PARSE-FAIL'; });
   ok('export/import keeps settings.look', rt === 'glass', rt);

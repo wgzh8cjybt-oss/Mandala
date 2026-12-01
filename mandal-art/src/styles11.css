@@ -83,8 +83,8 @@
 body.fam-wh .sh-item,body.fam-wh .sh-banner,body.fam-wh .sh-claim,body.fam-wh .sh-own{border-radius:3px}
 body.fam-wh .sh-item .art{border-radius:3px}
 body.fam-op .sh-item{border-radius:18px}
-body.look-metal .sh-item{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(0,0,0,.25)),var(--panel-in);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -1px 0 rgba(0,0,0,.5)}
-body.look-glass .sh-item,body.look-glass .sh-banner{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.012) 55%),rgba(4,6,12,.66);border-color:rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 8px 24px rgba(0,0,0,.28)}
+body.look-metal .sh-item{background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0) 44%),#171c22;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+body.look-glass .sh-item,body.look-glass .sh-banner{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.012) 55%),rgba(30,32,38,.72);border-color:rgba(255,255,255,.08);box-shadow:inset 0 .5px 0 rgba(255,255,255,.14),0 8px 24px rgba(0,0,0,.28)}
 body.look-glass .sh-banner.good{border-color:rgba(52,211,153,.42)}
 body.look-glass .sh-banner.warn{border-color:rgba(251,191,36,.45)}
 body.fx-off .sh-item::after,body.fx-lite .sh-item::after{display:none}

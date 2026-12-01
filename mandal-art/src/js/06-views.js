@@ -260,7 +260,9 @@ const ACT = {
     const i = Scene.info();
     if (i.scene) { toast('Сценка уже идёт, смотрите вниз экрана'); return; }
     if (!i.canScene) { toast('Сценки работают в режиме эффектов «Полные» при включённых сервочерепах и сценках', 'err'); return; }
-    if (Scene.malfunction({ x: innerWidth / 2, y: Math.min(200, innerHeight * .3) })) toast('Смотрите вниз экрана: череп сломался'); else toast('Сейчас сценка недоступна', 'err');
+    if (Scene.preparing()) return;
+    const go = () => { if (Scene.malfunction({ x: innerWidth / 2, y: Math.min(200, innerHeight * .3) })) toast('Смотрите вниз экрана: череп сломался'); else toast('Сейчас сценка недоступна', 'err'); };
+    if (Scene.wants3D()) { toast('Готовлю 3D-сценку…'); Scene.prepare3D().then(go, go); } else go();   // 3D собирается один раз заранее; нет WebGL — идёт плоская сценка
   },
   fx(el) { S.settings.fx = el.dataset.v; save(); FX.apply(); Snd.play('click'); Hap.select(); renderHQ(); },
   look(el) {

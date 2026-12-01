@@ -8,7 +8,7 @@ const info = page => page.evaluate(() => Scene.info());
 async function fresh(opts) {
   const h = await launch({ dsf: 1, ...(opts || {}) });
   await h.page.goto(URL); await h.page.waitForTimeout(500); await h.page.click('.modal [data-r="1"]');
-  await h.page.evaluate(() => { S.settings.fx = 'full'; S.settings.skulls = true; S.settings.scenes = true; S.unlockedThemes = THEMES.map(t => t.id); save(); FX.apply(); });
+  await h.page.evaluate(() => { S.settings.fx = 'full'; S.settings.skulls = true; S.settings.scenes = true; S.unlockedThemes = THEMES.map(t => t.id); save(); FX.apply(); Scene.use3D(false); });   // здесь проверяется плоская (2.5D) сценка; 3D — в skull3d.cjs
   await h.page.waitForTimeout(500);
   return h;
 }

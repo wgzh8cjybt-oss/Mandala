@@ -9,7 +9,7 @@
 const Scene = (() => {
   let W = innerWidth, H = innerHeight, cv, g, dpr = .75, sprite = null, parts = [], skulls = [];
   let raf = 0, running = false, last = 0, t = 0, lite = false, enabled = false, slow = 1, paused = false, reduced = false;
-  let fam = 'wh', specs0 = [], scenesOn = true;
+  let fam = 'wh', specs0 = [], scenesOn = true, use3D = true, prep3 = false;
   const PI = Math.PI, TAU = PI * 2;
   const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > PI) d -= TAU; else if (d < -PI) d += TAU; return d; };
   const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
@@ -208,11 +208,29 @@ const Scene = (() => {
     p.weldEl.style.visibility = live ? 'visible' : 'hidden';
     if (live) p.weldEl.style.transform = 'translate3d(' + x1.toFixed(1) + 'px,' + y1.toFixed(1) + 'px,0)';
   }
+  // настоящая 3D-сценка (06f-skull3d.js): череп из деталей с физикой, жрецы-объёмы, механодендриты. Нет готовой 3D-сборки — идёт плоская сценка ниже.
+  function sceneStart3D(k) {
+    SC.gy = groundY(); SC.PH = clamp(Math.round(H * .105), 78, 100);
+    if (!Skull3D.begin({ x: k.x, y: k.y, S: k.w * .66, vx: k.vx, vy: k.vy, face: k.sxc >= 0 ? -1 : 1, rot: k.tilt, W, H, gy: SC.gy, PH: SC.PH })) return false;
+    SC.on = true; SC.k = k; SC.m3 = true; SC.st = 'glitch'; SC.tm = 0; SC.pr = []; SC.weld = [];
+    k.mode = 'm3d'; k.el.style.visibility = 'hidden';
+    return true;
+  }
+  function step3D(dt) {
+    const k = SC.k, r = Skull3D.step(dt);
+    SC.tm = r.tm; if (r.phase) SC.st = r.phase;
+    if (r.handoff && k) {                          // череп взлетает: плоский спрайт появляется там же со вспышкой, жрецы уходят
+      k.x = r.handoff.x; k.y = r.handoff.y; k.mode = 'fly'; k.hd = -PI / 2 + (k.x > W / 2 ? -.45 : .45); k.sp = 14; k.w2 = 0; k.tilt = 0;
+      k.mt = (Math.cos(k.hd) * k.nat < 0) ? 1 : 0; pickTarget(k); k.el.style.visibility = ''; k.el.style.opacity = '.7'; setCls(k, ['sk-boot']); setThrust(k, 1);
+    }
+    if (r.done) sceneEnd();
+  }
   function sceneStart(opts) {
     if (SC.on || !canScene()) return false;
     const k = hero(); if (!k || k.mode !== 'fly') return false;
     opts = opts || {};
     if (opts.x != null) { k.x = opts.x; if (opts.y != null) k.y = opts.y; }
+    if (use3D && typeof Skull3D !== 'undefined' && Skull3D.ready() && sceneStart3D(k)) return true;
     SC.on = true; SC.k = k; SC.st = 'glitch'; SC.tm = 0; SC.bounces = 0; SC.slowK = 1; SC.ev = SC.ev2 = 0;
     SC.gy = groundY(); SC.PH = clamp(Math.round(H * .105), 78, 100);
     k.mode = 'glitch'; k.el.style.opacity = '.95'; setCls(k, ['sk-glitch', 'sk-sputter', 'sk-fault', 'sk-dmg']);
@@ -221,6 +239,7 @@ const Scene = (() => {
   }
   function sceneEnd() {
     const k = SC.k;
+    if (SC.m3) { Skull3D.end(); SC.m3 = false; prep3 = false; if (k) k.el.style.visibility = ''; }
     SC.pr.forEach(p => p.el.remove()); SC.pr = [];
     SC.weld.forEach(w => w.remove()); SC.weld = [];
     if (SC.cab) { SC.cab.remove(); SC.cab = null; }
@@ -254,6 +273,7 @@ const Scene = (() => {
     }
   }
   function sceneStep(dt) {
+    if (SC.m3) { step3D(dt); return; }
     const k = SC.k; SC.tm += dt; SC.ev -= dt; SC.ev2 -= dt;
     if (!k) { sceneEnd(); return; }
     if (SC.st === 'glitch') {                   // ~1 с: череп дёргается, двигатели чихают, из трубы валит чёрный дым
@@ -327,6 +347,7 @@ const Scene = (() => {
     if (SC.on) { sceneStep(dt); return; }
     if (!canScene()) return;
     SC.cool -= dt;
+    if (use3D && !prep3 && SC.cool < 10 && typeof Skull3D !== 'undefined' && Skull3D.supported() && !Skull3D.hasFailed()) { prep3 = true; Skull3D.prepare().then(ok => { if (!ok) prep3 = true; }); }   // заранее, пока сценки ещё нет
     if (SC.cool <= 0) { const k = hero(); if (k.mode === 'fly' && k.x > W * .22 && k.x < W * .78) sceneStart(); }
   }
 
@@ -348,7 +369,7 @@ const Scene = (() => {
       document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else start(); });
     },
     configure(level, skullsOn) {
-      stop(); sceneAbort();
+      stop(); sceneAbort(); if (typeof Skull3D !== 'undefined') Skull3D.release(); prep3 = false;
       enabled = level !== 'off'; lite = level === 'lite';
       reduced = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
       slow = reduced ? .4 : 1;
@@ -362,12 +383,16 @@ const Scene = (() => {
       start();
     },
     setFamily(f) { if (!FLOATERS[f] || f === fam) return; fam = f; if (enabled) buildSkulls(specs0); },
-    setScenes(on) { scenesOn = !!on; if (!scenesOn) sceneAbort(); },
+    setScenes(on) { scenesOn = !!on; if (!scenesOn) { sceneAbort(); if (typeof Skull3D !== 'undefined') Skull3D.release(); prep3 = false; } },
+    use3D(on) { use3D = !!on; if (!use3D && !SC.on && typeof Skull3D !== 'undefined') { Skull3D.release(); prep3 = false; } },
+    prepare3D() { return typeof Skull3D !== 'undefined' ? Skull3D.prepare() : Promise.resolve(false); },
+    wants3D() { return use3D && typeof Skull3D !== 'undefined' && Skull3D.supported() && !Skull3D.hasFailed() && !Skull3D.ready(); },
+    preparing() { return typeof Skull3D !== 'undefined' && Skull3D.preparing(); },
     recolor() { makeSprite(); },
     pause() { paused = true; stop(); }, resume() { paused = false; start(); },
     // запуск сценки вручную (проверка и показ); возвращает false, если сценка сейчас невозможна
     malfunction(opts) { return sceneStart(opts); },
     skipCooldown() { SC.cool = 0; },
-    info() { return { running, skulls: skulls.length, parts: parts.length, lite, scene: SC.on ? SC.st : '', cool: Math.round(SC.cool), priests: SC.pr.length, canScene: canScene() }; }
+    info() { return { running, skulls: skulls.length, parts: parts.length, lite, scene: SC.on ? SC.st : '', cool: Math.round(SC.cool), priests: SC.m3 ? Skull3D.info().priests : SC.pr.length, canScene: canScene(), m3: !!SC.m3, skull3d: typeof Skull3D !== 'undefined' ? Skull3D.info() : null }; }
   };
 })();
